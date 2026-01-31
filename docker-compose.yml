@@ -1,0 +1,19 @@
+version: "3.8"
+
+services:
+  aussiedb:
+    build: .
+    container_name: aussiedb
+    ports:
+      - "7654:7654"
+    volumes:
+      - aussiedb_data:/data/aussiedb
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "7654"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  aussiedb_data:
