@@ -230,6 +230,23 @@ func (p *Pager) SetRootPageID(pageID PageID) {
 	p.rootPageID = pageID
 }
 
+// WriteMetaPage persists the current meta information to page 0.
+func (p *Pager) WriteMetaPage() error {
+	meta := MetaPage{
+		Magic:        MagicNumber,
+		Version:      Version,
+		PageSize:     uint32(p.pageSize),
+		PageCount:    p.numPages,
+		RootPageID:   p.rootPageID,
+		FreeListHead: p.freeListHeadID,
+	}
+
+	buf := make([]byte, p.pageSize)
+	MarshalMetaPage(&meta, buf)
+
+	return p.writePage(0, buf)
+}
+
 // WriteNode serializes a node and writes it to disk.
 //
 // Page layout for a node:

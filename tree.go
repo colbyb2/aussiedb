@@ -180,13 +180,32 @@ func (t *BTree) findPath(key []byte) ([]*Node, error) {
 }
 
 // needsSplit checks if a node has exceeded its capacity.
-// For now, we use a simple heuristic: split if we have "too many" keys.
-// In a real implementation, we'd check actual byte usage against PageSize.
+// We calculate the actual byte usage to determine if we've exceeded page size.
 func (t *BTree) needsSplit(n *Node) bool {
-	// Simple heuristic: split when we exceed this many keys.
-	// In practice, this should be based on actual page space usage.
-	const maxKeys = 250 // Conservative limit for 4KB pages
-	return n.numKeys() > maxKeys
+	// Calculate space used:
+	// - Header: PageHeaderSize (18 bytes)
+	// - Slot array: numKeys * SlotEntrySize (8 bytes each)
+	// - Data area: sum of all keys + values (leaf) or keys + child pointers (internal)
+
+	headerSpace := uint32(PageHeaderSize)
+	slotSpace := uint32(n.numKeys() * SlotEntrySize)
+
+	var dataSpace uint32
+	for i := 0; i < n.numKeys(); i++ {
+		dataSpace += uint32(len(n.keys[i]))
+		if n.isLeaf {
+			dataSpace += uint32(len(n.values[i]))
+		} else {
+			dataSpace += 8 // Child pointer size
+		}
+	}
+
+	totalUsed := headerSpace + slotSpace + dataSpace
+
+	// Leave some margin for safety (e.g., 90% full triggers split)
+	maxUsage := uint32(PageSize * 90 / 100)
+
+	return totalUsed > maxUsage
 }
 
 // insertAndSplit handles inserting when splits are needed.
@@ -399,6 +418,11 @@ func (t *BTree) Commit() error {
 		if err := t.pager.writePage(pageID, data); err != nil {
 			return fmt.Errorf("failed to write page %d: %w", pageID, err)
 		}
+	}
+
+	// Write the meta page to persist root pointer and page count
+	if err := t.pager.WriteMetaPage(); err != nil {
+		return fmt.Errorf("failed to write meta page: %w", err)
 	}
 
 	// Sync the main database file
