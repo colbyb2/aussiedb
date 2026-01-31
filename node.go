@@ -262,3 +262,103 @@ func (n *Node) insertChild(index int, key []byte, child PageID) {
 func (n *Node) numKeys() int {
 	return len(n.keys)
 }
+
+// splitLeaf splits a leaf node into two nodes.
+// Returns:
+//   - The new right node (caller must assign it a pageID and persist it)
+//   - The separator key to insert into the parent
+//
+// After split:
+//   - Original node (n) keeps the left half of keys/values
+//   - New node gets the right half
+//   - Separator is the first key of the new right node
+//
+// The caller is responsible for:
+//   - Allocating a page ID for the new node
+//   - Updating the parent with the separator and new child pointer
+//   - Updating next/prev pointers of neighboring leaves
+func (n *Node) splitLeaf(newPageID PageID) (*Node, []byte) {
+	if !n.isLeaf {
+		panic("splitLeaf called on internal node")
+	}
+
+	// Find the midpoint - left node keeps [0, mid), right gets [mid, end)
+	mid := len(n.keys) / 2
+
+	// Create the new right node
+	right := NewLeafNode(newPageID)
+
+	// Move the right half of keys and values to the new node
+	right.keys = make([][]byte, len(n.keys)-mid)
+	right.values = make([][]byte, len(n.values)-mid)
+	copy(right.keys, n.keys[mid:])
+	copy(right.values, n.values[mid:])
+
+	// Update the leaf chain pointers
+	// Before: ... <-> n <-> oldNext <-> ...
+	// After:  ... <-> n <-> right <-> oldNext <-> ...
+	right.next = n.next
+	right.prev = n.pageID
+	n.next = newPageID
+	// Note: caller must also update oldNext.prev = newPageID if oldNext exists
+
+	// Truncate the original node to keep only the left half
+	n.keys = n.keys[:mid]
+	n.values = n.values[:mid]
+
+	// The separator is the first key of the right node
+	// We copy it because the right node owns that memory
+	separator := make([]byte, len(right.keys[0]))
+	copy(separator, right.keys[0])
+
+	return right, separator
+}
+
+// splitInternal splits an internal node into two nodes.
+// Returns:
+//   - The new right node
+//   - The separator key to insert into the parent
+//
+// Unlike leaf splits, the separator key is MOVED up, not copied.
+// It won't exist in either the left or right node after the split.
+//
+// Before (5 keys, 6 children):
+//   keys:     [10, 20, 30, 40, 50]
+//   children: [A,  B,  C,  D,  E,  F]
+//
+// After split at mid=2 (key "30" moves up):
+//   Left:  keys=[10, 20], children=[A, B, C]
+//   Right: keys=[40, 50], children=[D, E, F]
+//   Separator: 30
+func (n *Node) splitInternal(newPageID PageID) (*Node, []byte) {
+	if n.isLeaf {
+		panic("splitInternal called on leaf node")
+	}
+
+	// Find the midpoint
+	// The key at mid becomes the separator (moved up, not kept)
+	mid := len(n.keys) / 2
+
+	// Create the new right node
+	right := NewInternalNode(newPageID)
+
+	// The separator key is removed from this level entirely
+	separator := make([]byte, len(n.keys[mid]))
+	copy(separator, n.keys[mid])
+
+	// Right node gets keys AFTER the separator (mid+1 onwards)
+	right.keys = make([][]byte, len(n.keys)-mid-1)
+	copy(right.keys, n.keys[mid+1:])
+
+	// Right node gets children from mid+1 onwards
+	// Remember: len(children) = len(keys) + 1
+	// Left keeps children [0, mid+1), right gets [mid+1, end)
+	right.children = make([]PageID, len(n.children)-mid-1)
+	copy(right.children, n.children[mid+1:])
+
+	// Truncate the original node
+	n.keys = n.keys[:mid]
+	n.children = n.children[:mid+1]
+
+	return right, separator
+}
