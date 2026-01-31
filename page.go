@@ -1,5 +1,15 @@
 package aussiedb
 
+import (
+	"encoding/binary"
+)
+
+// We use little-endian byte order throughout. This is arbitrary - we just
+// need to be consistent. Little-endian matches x86/ARM architectures, so
+// it's marginally more efficient on most machines (no byte swapping needed
+// when using unsafe tricks, though we won't do that).
+var byteOrder = binary.LittleEndian
+
 const (
 	// PageSize is 4KB - this matches the OS virtual memory page size
 	// and typical disk block size. When you read/write in 4KB chunks,
@@ -103,3 +113,61 @@ type SlotEntry struct {
 
 // SlotEntrySize is the fixed size of each slot entry.
 const SlotEntrySize = 8
+
+// MarshalPageHeader writes a PageHeader to a byte slice.
+// The slice must be at least PageHeaderSize bytes.
+// "Marshal" is Go convention for "serialize to bytes".
+func MarshalPageHeader(h *PageHeader, buf []byte) {
+	buf[0] = byte(h.PageType)
+	buf[1] = h.Flags
+	byteOrder.PutUint16(buf[2:4], h.NumKeys)
+	byteOrder.PutUint16(buf[4:6], h.FreeSpace)
+	byteOrder.PutUint16(buf[6:8], h.DataOffset)
+	byteOrder.PutUint64(buf[8:16], uint64(h.RightPtr))
+	byteOrder.PutUint16(buf[16:18], h.Reserved)
+}
+
+// UnmarshalPageHeader reads a PageHeader from a byte slice.
+// "Unmarshal" is Go convention for "deserialize from bytes".
+func UnmarshalPageHeader(buf []byte) PageHeader {
+	return PageHeader{
+		PageType:   PageType(buf[0]),
+		Flags:      buf[1],
+		NumKeys:    byteOrder.Uint16(buf[2:4]),
+		FreeSpace:  byteOrder.Uint16(buf[4:6]),
+		DataOffset: byteOrder.Uint16(buf[6:8]),
+		RightPtr:   PageID(byteOrder.Uint64(buf[8:16])),
+		Reserved:   byteOrder.Uint16(buf[16:18]),
+	}
+}
+
+// MarshalSlotEntry writes a SlotEntry to a byte slice.
+func MarshalSlotEntry(s *SlotEntry, buf []byte) {
+	byteOrder.PutUint16(buf[0:2], s.KeyOffset)
+	byteOrder.PutUint16(buf[2:4], s.KeyLen)
+	byteOrder.PutUint16(buf[4:6], s.ValOffset)
+	byteOrder.PutUint16(buf[6:8], s.ValLen)
+}
+
+// UnmarshalSlotEntry reads a SlotEntry from a byte slice.
+func UnmarshalSlotEntry(buf []byte) SlotEntry {
+	return SlotEntry{
+		KeyOffset: byteOrder.Uint16(buf[0:2]),
+		KeyLen:    byteOrder.Uint16(buf[2:4]),
+		ValOffset: byteOrder.Uint16(buf[4:6]),
+		ValLen:    byteOrder.Uint16(buf[6:8]),
+	}
+}
+
+// GetSlotEntry reads the nth slot entry from a page buffer.
+// Slots start immediately after the page header.
+func GetSlotEntry(pageBuf []byte, index int) SlotEntry {
+	offset := PageHeaderSize + (index * SlotEntrySize)
+	return UnmarshalSlotEntry(pageBuf[offset:])
+}
+
+// PutSlotEntry writes a slot entry at the nth position in a page buffer.
+func PutSlotEntry(pageBuf []byte, index int, slot SlotEntry) {
+	offset := PageHeaderSize + (index * SlotEntrySize)
+	MarshalSlotEntry(&slot, pageBuf[offset:])
+}
